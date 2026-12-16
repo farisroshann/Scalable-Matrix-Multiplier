@@ -22,13 +22,16 @@
 
 module pe_f16(
         input clk,
-        input en,
+        input pe_en,
         input wire rst,
+        input wire acc_clear,
+        input wire flush_feed_done,
         input wire [15:0] a_in,
         input wire [15:0] b_in,
+        input wire [31:0] c_in,
         output reg [15:0] a_out,
         output reg [15:0] b_out,
-        output reg [31:0] acc_reg
+        output reg [31:0] accumulator
     );    
 
 
@@ -37,27 +40,38 @@ module pe_f16(
     //==============================================
     //PIPELINE STAGE 1 : MULTIPLICATION fp16
     //============================================== 
+    reg [15:0] s0_a , s0_b;
+
+    always @(posedge clk) begin
+        if(rst) begin
+            s0_a <= 16'b0;
+            s0_b <= 16'b0;
+        end
+        else if (pe_en) begin
+            s0_a <= a_in;
+            s0_b <= b_in;
+        end
+    end
 
 
-
-    reg [31:0] accumulator = 32'd0;
+  
 
         
 
-        //UNPACK the fp16 number into mantissa , sign , exponent
+    //UNPACK the fp16 number into mantissa , sign , exponent
     
-    wire sign_a = a_in[15]; 
-    wire sign_b = b_in[15];
+    wire sign_a = s0_a[15]; 
+    wire sign_b = s0_b[15];
 
 
-    wire [4:0] exp_a = a_in[14:10];  // 5 bit exponent
-    wire [4:0] exp_b = b_in[14:10];
+    wire [4:0] exp_a = s0_a[14:10];  // 5 bit exponent
+    wire [4:0] exp_b = s0_b[14:10];
 
 
-    wire [10:0] mantissa_a = {1'b1 , a_in[9:0]};
-    wire [10:0] mantissa_b = {1'b1 , b_in[9:0]};
-    wire        a_is_zero = (a_in[14:0] == 15'd0);  // OPTIMIZE LATER
-    wire        b_is_zero = (b_in[14:0] == 15'd0);
+    wire [10:0] mantissa_a = {1'b1 , s0_a[9:0]};
+    wire [10:0] mantissa_b = {1'b1 , s0_b[9:0]};
+    wire        a_is_zero = (s0_a[14:0] == 15'd0);  // OPTIMIZE LATER
+    wire        b_is_zero = (s0_b[14:0] == 15'd0);
     wire        mul_zero  = a_is_zero || b_is_zero;
 
     // MULTIPLICATION
@@ -66,6 +80,8 @@ module pe_f16(
     wire sign_out = sign_a ^ sign_b;
     wire [21:0] mantissa_out = mul_zero ? 22'd0 :  mantissa_a * mantissa_b;   // check Mul_zero
 
+
+    // COULD DIRECTLY CONVERT THE MANTISSA TO FP32
     reg [9:0] man_out;
     reg [7:0] exp_out;
 
@@ -96,8 +112,8 @@ module pe_f16(
             s1_exp   <= 8'd0;
             s1_frac  <= 23'd0;
         end else begin
-            s1_valid <= en;
-            if (en) begin
+            s1_valid <= pe_en;
+            if (pe_en) begin
                 s1_zero  <= mul_zero;
                 s1_sign  <= sign_out;
                 s1_exp   <= mul_zero ? 8'd0  : exp_out;
@@ -204,20 +220,20 @@ module pe_f16(
 
 
     always @(posedge clk) begin
-        if (rst) begin
+        if (rst || acc_clear) begin
             accumulator <= 32'd0;
-            acc_reg     <= 32'd0;
             a_out       <= 16'd0;
             b_out       <= 16'd0;
         end else begin
-            if (en) begin
+            if (pe_en) begin
                 a_out <= a_in;
                 b_out <= b_in;
             end
-            if (s1_valid) begin
+            if(flush_feed_done) accumulator <= c_in;  // for convolution both should be true
+            else if (s1_valid) begin
                 accumulator <= add_result;
-                acc_reg     <= add_result;
             end
+        
         end
     end
 
